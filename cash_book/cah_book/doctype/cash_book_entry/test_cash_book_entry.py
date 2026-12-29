@@ -2,6 +2,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt, nowdate
 
+test_ignore = ["Employee", "Customer", "Supplier", "Shareholder", "Company", "Account", "Cost Center", "Project"]
+
 
 class TestCashBookEntry(FrappeTestCase):
     def test_multi_row_dimensions_gl_reconciliation_and_cancel(self):
