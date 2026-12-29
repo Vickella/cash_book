@@ -258,8 +258,8 @@ fixtures = [
 ]
 
 
-after_install = "cash_book.setup.dimensions.sync_accounting_dimensions"
-after_migrate = "cash_book.setup.dimensions.sync_accounting_dimensions"
+after_install = "cash_book.setup.workspace.run_post_install_and_migrate"
+after_migrate = "cash_book.setup.workspace.run_post_install_and_migrate"
 
 doc_events = {
     "*": {

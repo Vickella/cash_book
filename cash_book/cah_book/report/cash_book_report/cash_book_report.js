@@ -12,28 +12,40 @@ frappe.query_reports["Cash Book Report"] = {
             fieldname: "view_mode",
             label: __("Reporting View"),
             fieldtype: "Select",
-            options: "Detailed Cash Book\nDaily Summary\nMonthly Summary\nSummary by Account\nSummary by Branch\nSummary by Business Unit\nSummary by Resource",
+            options: "Detailed Cash Book\nDaily Summary\nWeekly Summary\nMonthly Summary\nSummary by Account\nSummary by Branch\nSummary by Business Unit\nSummary by Mine\nSummary by Resource\nSummary by Cost Center\nSummary by Project",
             default: "Detailed Cash Book",
         },
         {
             fieldname: "date_period",
             label: __("Date Period"),
             fieldtype: "Select",
-            options: "Custom Date Range\nToday\nThis Week\nThis Month\nThis Quarter\nThis Year",
+            options: "Custom Date Range\nToday\nYesterday\nThis Week\nLast Week\nThis Month\nLast Month\nThis Quarter\nThis Year\nLast Year",
             default: "This Month",
             on_change(report) {
                 const p = report.get_filter_value("date_period");
                 const today = frappe.datetime.get_today();
                 if (p === "Today") {
                     report.set_filter_value({ from_date: today, to_date: today });
+                } else if (p === "Yesterday") {
+                    const y = frappe.datetime.add_days(today, -1);
+                    report.set_filter_value({ from_date: y, to_date: y });
                 } else if (p === "This Week") {
                     report.set_filter_value({ from_date: frappe.datetime.week_start(), to_date: frappe.datetime.week_end() });
+                } else if (p === "Last Week") {
+                    const ws = frappe.datetime.add_days(frappe.datetime.week_start(), -7);
+                    report.set_filter_value({ from_date: ws, to_date: frappe.datetime.add_days(ws, 6) });
                 } else if (p === "This Month") {
                     report.set_filter_value({ from_date: frappe.datetime.month_start(), to_date: frappe.datetime.month_end() });
+                } else if (p === "Last Month") {
+                    const lm = frappe.datetime.add_months(frappe.datetime.month_start(), -1);
+                    report.set_filter_value({ from_date: lm, to_date: frappe.datetime.month_end(lm) });
                 } else if (p === "This Quarter") {
                     report.set_filter_value({ from_date: frappe.datetime.quarter_start(), to_date: frappe.datetime.quarter_end() });
                 } else if (p === "This Year") {
                     report.set_filter_value({ from_date: frappe.datetime.year_start(), to_date: frappe.datetime.year_end() });
+                } else if (p === "Last Year") {
+                    const ly = frappe.datetime.add_months(frappe.datetime.year_start(), -12);
+                    report.set_filter_value({ from_date: ly, to_date: frappe.datetime.add_days(frappe.datetime.year_start(), -1) });
                 }
             },
         },

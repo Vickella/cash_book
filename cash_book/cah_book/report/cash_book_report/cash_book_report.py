@@ -1,4 +1,4 @@
-"""Authoritative General Ledger-backed Cash Book Report with multi-view & dynamic dimensions."""
+"""Authoritative General Ledger-backed Cash Book Report with split-transaction dimensional attribution."""
 
 import frappe
 from frappe import _
@@ -19,6 +19,62 @@ def _get_site_dimensions():
     return dims
 
 
+def _attribute_split_vouchers(txns, cash_account_set, dims):
+    """Proportionally attribute Cash/Bank movements across counter-line dimensions for split Journal Entries."""
+    je_vouchers = list({r.voucher_no for r in txns if r.voucher_type == "Journal Entry" and r.voucher_no})
+    if not je_vouchers:
+        return txns
+
+    dim_fields = ["cost_center", "project"] + [d.fieldname for d in dims]
+    dim_select = ", ".join(f"gl.{f}" for f in dim_fields)
+    counter_rows = frappe.db.sql(
+        f"""
+        SELECT gl.voucher_no, gl.account, ABS(gl.debit - gl.credit) AS amt, {dim_select}
+        FROM `tabGL Entry` gl
+        WHERE gl.voucher_type = 'Journal Entry'
+          AND gl.voucher_no IN %(vouchers)s
+          AND gl.is_cancelled = 0
+          AND gl.account NOT IN %(cash_accs)s
+        """,
+        {"vouchers": tuple(je_vouchers), "cash_accs": tuple(cash_account_set)},
+        as_dict=True,
+    )
+    by_voucher = {}
+    for cr in counter_rows:
+        by_voucher.setdefault(cr.voucher_no, []).append(cr)
+
+    attributed = []
+    for r in txns:
+        if r.voucher_type != "Journal Entry" or len(by_voucher.get(r.voucher_no, [])) <= 1:
+            attributed.append(r)
+            continue
+
+        crows = by_voucher[r.voucher_no]
+        total_counter = sum(flt(c.amt) for c in crows)
+        if total_counter <= 0:
+            attributed.append(r)
+            continue
+
+        rem_rec = flt(r.receipts)
+        rem_pay = flt(r.payments)
+        for idx, cr in enumerate(crows):
+            ratio = flt(cr.amt) / total_counter
+            part = dict(r)
+            if idx == len(crows) - 1:
+                part["receipts"] = flt(rem_rec, 2)
+                part["payments"] = flt(rem_pay, 2)
+            else:
+                part["receipts"] = flt(flt(r.receipts) * ratio, 2)
+                part["payments"] = flt(flt(r.payments) * ratio, 2)
+                rem_rec -= part["receipts"]
+                rem_pay -= part["payments"]
+            for df in dim_fields:
+                if cr.get(df):
+                    part[df] = cr.get(df)
+            attributed.append(frappe._dict(part))
+    return attributed
+
+
 def execute(filters=None):
     filters = frappe._dict(filters or {})
     company = filters.get("company") or frappe.db.get_single_value("Global Defaults", "default_company")
@@ -29,7 +85,6 @@ def execute(filters=None):
     view_mode = filters.get("view_mode") or "Detailed Cash Book"
     dims = _get_site_dimensions()
 
-    # Eligible Cash & Bank accounts
     acc_conds = ["company = %(company)s", "account_type IN ('Cash', 'Bank')", "is_group = 0"]
     acc_params = {"company": company}
     if filters.get("account"):
@@ -48,45 +103,32 @@ def execute(filters=None):
         return [], [], None, None, []
 
     acc_names = [a.name for a in cash_accounts]
-    dim_conds = []
-    dim_params = {
-        "company": company,
-        "accounts": tuple(acc_names),
-        "from_date": from_date,
-        "to_date": to_date,
-    }
-    for f_key in ("cost_center", "project", "voucher_type"):
-        if filters.get(f_key):
-            dim_conds.append(f"gl.{f_key} = %({f_key})s")
-            dim_params[f_key] = filters.get(f_key)
-    for d in dims:
-        if filters.get(d.fieldname):
-            dim_conds.append(f"gl.{d.fieldname} = %({d.fieldname})s")
-            dim_params[d.fieldname] = filters.get(d.fieldname)
+    cash_account_set = set(acc_names)
+    dim_filter_keys = ["cost_center", "project"] + [d.fieldname for d in dims]
+    active_dim_filters = {k: filters.get(k) for k in dim_filter_keys if filters.get(k)}
+
+    base_conds = ["gl.company = %(company)s", "gl.is_cancelled = 0", "gl.account IN %(accounts)s"]
+    base_params = {"company": company, "accounts": tuple(acc_names), "from_date": from_date, "to_date": to_date}
+    if filters.get("voucher_type"):
+        base_conds.append("gl.voucher_type = %(voucher_type)s")
+        base_params["voucher_type"] = filters.voucher_type
     if filters.get("party"):
-        dim_conds.append("gl.party = %(party)s")
-        dim_params["party"] = filters.get("party")
+        base_conds.append("gl.party = %(party)s")
+        base_params["party"] = filters.party
 
-    dim_sql = (" AND " + " AND ".join(dim_conds)) if dim_conds else ""
-    has_dim_filter = bool(dim_conds)
-
-    # Opening Balance before from_date (only true cash balance when not dimension-filtered)
+    # Opening balance (unfiltered by split dimensions for GL accuracy; filtered if no split dims)
     opening_rows = frappe.db.sql(
         f"""
         SELECT gl.account, SUM(gl.debit - gl.credit) AS bal
         FROM `tabGL Entry` gl
-        WHERE gl.company = %(company)s
-          AND gl.is_cancelled = 0
-          AND gl.account IN %(accounts)s
-          AND gl.posting_date < %(from_date)s
-          {dim_sql}
+        WHERE {' AND '.join(base_conds)} AND gl.posting_date < %(from_date)s
         GROUP BY gl.account
         """,
-        dim_params,
+        base_params,
         as_dict=True,
     )
     opening_by_acc = {r.account: flt(r.bal) for r in opening_rows}
-    total_opening = sum(opening_by_acc.values())
+    total_opening = 0.0 if active_dim_filters else sum(opening_by_acc.values())
 
     dim_select = ", ".join(f"gl.{d.fieldname}" for d in dims)
     dim_select_sql = f", {dim_select}" if dim_select else ""
@@ -99,23 +141,28 @@ def execute(filters=None):
                gl.cost_center, gl.project, gl.creation
                {dim_select_sql}
         FROM `tabGL Entry` gl
-        WHERE gl.company = %(company)s
-          AND gl.is_cancelled = 0
-          AND gl.account IN %(accounts)s
-          AND gl.posting_date BETWEEN %(from_date)s AND %(to_date)s
-          {dim_sql}
+        WHERE {' AND '.join(base_conds)} AND gl.posting_date BETWEEN %(from_date)s AND %(to_date)s
         ORDER BY gl.posting_date ASC, gl.creation ASC, gl.name ASC
         """,
-        dim_params,
+        base_params,
         as_dict=True,
     )
+
+    is_dim_view = view_mode in (
+        "Summary by Branch", "Summary by Business Unit", "Summary by Mine",
+        "Summary by Resource", "Summary by Cost Center", "Summary by Project",
+    )
+    if active_dim_filters or is_dim_view:
+        txns = _attribute_split_vouchers(txns, cash_account_set, dims)
+        for k, v in active_dim_filters.items():
+            txns = [r for r in txns if r.get(k) == v]
 
     total_receipts = sum(flt(r.receipts) for r in txns)
     total_payments = sum(flt(r.payments) for r in txns)
     closing_balance = flt(total_opening + total_receipts - total_payments, 2)
 
     currency = filters.get("currency") or frappe.get_cached_value("Company", company, "default_currency")
-    summary_label = _("Attributed Net Movement") if has_dim_filter else _("Closing Balance (GL)")
+    summary_label = _("Attributed Net Movement") if active_dim_filters else _("Closing Balance (GL)")
     report_summary = [
         {"value": flt(total_opening, 2), "label": _("Opening Balance"), "datatype": "Currency", "currency": currency},
         {"value": flt(total_receipts, 2), "label": _("Total Receipts"), "datatype": "Currency", "currency": currency, "indicator": "Green"},
@@ -148,33 +195,42 @@ def execute(filters=None):
             data.append(r)
         return columns, data, None, None, report_summary
 
-    # Summary Views
     group_map = {
         "Daily Summary": ("posting_date", _("Date"), "Date"),
+        "Weekly Summary": ("week_key", _("Week"), "Data"),
         "Monthly Summary": ("month_key", _("Month"), "Data"),
         "Summary by Account": ("account", _("Account"), "Link"),
         "Summary by Branch": ("branch", _("Branch"), "Link"),
         "Summary by Business Unit": ("business_unit", _("Business Unit"), "Link"),
+        "Summary by Mine": ("mine", _("Mine"), "Link"),
         "Summary by Resource": ("resource", _("Resource"), "Link"),
+        "Summary by Cost Center": ("cost_center", _("Cost Center"), "Link"),
+        "Summary by Project": ("project", _("Project"), "Link"),
     }
     g_field, g_label, g_type = group_map.get(view_mode, ("account", _("Account"), "Link"))
     columns = [
-        {"label": g_label, "fieldname": "group_key", "fieldtype": g_type, "width": 180},
+        {"label": g_label, "fieldname": "group_key", "fieldtype": g_type, "width": 190},
         {"label": _("Opening Balance"), "fieldname": "opening", "fieldtype": "Currency", "width": 135},
         {"label": _("Receipts"), "fieldname": "receipts", "fieldtype": "Currency", "width": 135},
         {"label": _("Payments"), "fieldname": "payments", "fieldtype": "Currency", "width": 135},
         {"label": _("Net / Closing"), "fieldname": "closing", "fieldtype": "Currency", "width": 140},
     ]
     buckets = {}
-    if view_mode == "Summary by Account":
+    if view_mode == "Summary by Account" and not active_dim_filters:
         for acc, ob in opening_by_acc.items():
             buckets[acc] = {"group_key": acc, "opening": ob, "receipts": 0.0, "payments": 0.0}
     for r in txns:
         if view_mode == "Monthly Summary":
             key = str(r.posting_date)[:7]
+        elif view_mode == "Weekly Summary":
+            iso = getdate(r.posting_date).isocalendar()
+            key = f"{iso[0]}-W{iso[1]:02d}"
         else:
             key = r.get(g_field) or _("(Unallocated)")
-        b = buckets.setdefault(key, {"group_key": key, "opening": opening_by_acc.get(key, 0.0) if view_mode == "Summary by Account" else 0.0, "receipts": 0.0, "payments": 0.0})
+        b = buckets.setdefault(
+            key,
+            {"group_key": key, "opening": opening_by_acc.get(key, 0.0) if (view_mode == "Summary by Account" and not active_dim_filters) else 0.0, "receipts": 0.0, "payments": 0.0},
+        )
         b["receipts"] += flt(r.receipts)
         b["payments"] += flt(r.payments)
     data = []

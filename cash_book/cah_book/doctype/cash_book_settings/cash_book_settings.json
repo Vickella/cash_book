@@ -1,0 +1,104 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 15:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "defaults_section",
+  "default_account_type",
+  "default_series",
+  "col_cb_1",
+  "auto_sync_accounting_dimensions",
+  "auto_cancel_linked_journals",
+  "controls_section",
+  "require_reference_on_cash_book_entry",
+  "col_cb_2",
+  "show_internal_transfers_in_cash_book_report"
+ ],
+ "fields": [
+  {
+   "fieldname": "defaults_section",
+   "fieldtype": "Section Break",
+   "label": "Entry Defaults"
+  },
+  {
+   "default": "Cash Entry",
+   "fieldname": "default_account_type",
+   "fieldtype": "Select",
+   "label": "Default Account Type",
+   "options": "Cash Entry\nBank Entry"
+  },
+  {
+   "default": "CB-.YYYY.-.",
+   "fieldname": "default_series",
+   "fieldtype": "Select",
+   "label": "Default Naming Series",
+   "options": "CB-.YYYY.-.\nCB-.YY.-."
+  },
+  {
+   "fieldname": "col_cb_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "auto_sync_accounting_dimensions",
+   "fieldtype": "Check",
+   "label": "Auto-Sync Site Accounting Dimensions"
+  },
+  {
+   "default": "1",
+   "fieldname": "auto_cancel_linked_journals",
+   "fieldtype": "Check",
+   "label": "Cancel Linked Journal Entries on Cancel"
+  },
+  {
+   "fieldname": "controls_section",
+   "fieldtype": "Section Break",
+   "label": "Controls & Reporting"
+  },
+  {
+   "default": "1",
+   "fieldname": "require_reference_on_cash_book_entry",
+   "fieldtype": "Check",
+   "label": "Require Reference on Cash Book Entry"
+  },
+  {
+   "fieldname": "col_cb_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "show_internal_transfers_in_cash_book_report",
+   "fieldtype": "Check",
+   "label": "Include Internal Transfers in Detailed Cash Book"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-29 15:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Cah Book",
+ "name": "Cash Book Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts User"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
