@@ -258,6 +258,9 @@ fixtures = [
 ]
 
 
+after_install = "cash_book.setup.dimensions.sync_accounting_dimensions"
+after_migrate = "cash_book.setup.dimensions.sync_accounting_dimensions"
+
 doc_events = {
     "*": {
         "before_print": "cash_book.patches.before_print_patch.safe_before_print"
